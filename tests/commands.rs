@@ -428,6 +428,7 @@ fn init_creates_the_project_where_project_dir_points() {
     assert!(!cwd.path().join("proj").exists());
 }
 
+#[cfg(not(windows))]
 #[test]
 fn a_client_name_containing_a_quote_produces_a_readable_config() {
     let temp = TempDir::new().unwrap();

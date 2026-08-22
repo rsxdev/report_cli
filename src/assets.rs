@@ -1,8 +1,6 @@
 use anyhow::{Context, Result, bail};
 use arboard::Clipboard;
 use image::{ImageBuffer, Rgba};
-use imageproc::drawing::draw_filled_rect_mut;
-use imageproc::rect::Rect;
 use std::fs;
 use std::path::{Component, Path};
 
@@ -49,8 +47,16 @@ fn parse_rect(spec: &str) -> Result<RedactRect> {
     })
 }
 
+#[derive(Debug, Clone, Copy)]
+struct ClippedRect {
+    left: u32,
+    top: u32,
+    right: u32,
+    bottom: u32,
+}
+
 // Entirely outside the image is an error.
-fn clip_rect(rect: RedactRect, image_width: u32, image_height: u32) -> Result<Rect> {
+fn clip_rect(rect: RedactRect, image_width: u32, image_height: u32) -> Result<ClippedRect> {
     let left = rect.x.max(0);
     let top = rect.y.max(0);
 
@@ -72,10 +78,20 @@ fn clip_rect(rect: RedactRect, image_width: u32, image_height: u32) -> Result<Re
         );
     }
 
-    let width = (right - left as i64) as u32;
-    let height = (bottom - top as i64) as u32;
+    Ok(ClippedRect {
+        left: left as u32,
+        top: top as u32,
+        right: right as u32,
+        bottom: bottom as u32,
+    })
+}
 
-    Ok(Rect::at(left, top).of_size(width, height))
+fn fill_rect(image: &mut ImageBuffer<Rgba<u8>, Vec<u8>>, rect: ClippedRect, color: Rgba<u8>) {
+    for y in rect.top..rect.bottom {
+        for x in rect.left..rect.right {
+            image.put_pixel(x, y, color);
+        }
+    }
 }
 
 fn relative_link(from_dir: &Path, target: &Path) -> String {
@@ -161,14 +177,14 @@ pub fn paste_screenshot(
             .context("failed to decode the clipboard image")?;
 
     // Parse all first: a bad third spec must not half-redact the image.
-    let mut rects: Vec<Rect> = Vec::with_capacity(redact_rects.len());
+    let mut rects: Vec<ClippedRect> = Vec::with_capacity(redact_rects.len());
     for spec in redact_rects {
         rects.push(clip_rect(parse_rect(spec)?, width, height)?);
     }
 
     let black = Rgba([0u8, 0u8, 0u8, 255u8]);
     for rect in &rects {
-        draw_filled_rect_mut(&mut buffer, *rect, black);
+        fill_rect(&mut buffer, *rect, black);
     }
 
     let assets_dir = project.assets_dir().join(id);
