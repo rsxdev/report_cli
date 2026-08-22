@@ -1,23 +1,45 @@
 [package]
-name = "report_cli"
-version = "0.1.0"
+name = "debrief"
+version = "0.2.0"
 edition = "2024"
+rust-version = "1.88"
+description = "Local-first, git-native CLI for writing penetration test reports as plain markdown"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/rsxdev/report_cli"
+keywords = ["pentest", "security", "reporting", "cvss", "markdown"]
+categories = ["command-line-utilities"]
+
+# Crate, binary and clap all use the same name. The GitHub repository is still called report_cli.
+[[bin]]
+name = "debrief"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0"
-thiserror = "1.0"
 clap = { version = "4.4", features = ["derive"] }
-dialoguer = "0.11"  # for interactive finding creation
+dialoguer = "0.12"  # interactive prompts
 serde = { version = "1.0", features = ["derive"] }
-toml = "0.8"        # for report.toml
-gray_matter = "0.2" # frontmatter parsing 
+serde_json = "1.0"  # --json output
+toml = "1"        # report.toml
+gray_matter = "0.3" # frontmatter parsing
 chrono = "0.4"
 walkdir = "2.4"
 arboard = "3.4"
-image = "0.24"
-comfy-table = "7.1"
+image = "0.25"
+comfy-table = "8.0"
 regex = "1.10"
 cvss = "2.0"
 tera = "1"
-imageproc = "0.23"
+imageproc = "0.27"
 open = "5.3"
+
+[dev-dependencies]
+assert_cmd = "2.0"
+predicates = "3.1"
+tempfile = "3.10"
+
+
+
+
+

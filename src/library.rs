@@ -1,54 +1,96 @@
-use anyhow::{Context, Result};
-use dialoguer::{theme::ColorfulTheme, Input};
+use anyhow::{Context, Result, bail};
+use dialoguer::{Input, theme::ColorfulTheme};
+use gray_matter::{Matter, engine::YAML};
 use std::fs;
-use std::path::Path;
-use gray_matter::{engine::YAML, Matter};
-use crate::finding::Frontmatter; // Reuse existing struct
 
-pub fn use_template(lib_id: &str) -> Result<()> {
-    let lib_dir = Path::new("library");
-    if !lib_dir.exists() {
-        fs::create_dir_all(lib_dir).context("Failed to create 'library' directory")?;
-        println!("[+]  Created 'library/' directory. Put your templates here.");
-    }
+use crate::finding::{Frontmatter, set_frontmatter_field, slugify, validate_id};
+use crate::project::Project;
 
-    let template_path = lib_dir.join(format!("{}.md", lib_id));
-    if !template_path.exists() {
-        anyhow::bail!("Template '{}' not found in the library/ directory.", lib_id);
-    }
-
-    let content = fs::read_to_string(&template_path).context("Failed to read template")?;
-    
-    // Prompt for the new Finding ID
-    let theme = ColorfulTheme::default();
-    let new_id: String = Input::with_theme(&theme)
-        .with_prompt("Enter the new Finding ID for this template (e.g., WEB-002)")
-        .interact_text()?;
-
-    // Parse the template to update the ID in the frontmatter
-    let matter = Matter::<YAML>::new();
-    let parsed = matter.parse(&content);
-    
-    let mut new_content = content.clone();
-    
-    if let Some(data) = parsed.data {
-        if let Ok(mut fm) = data.deserialize::<Frontmatter>() {
-            let old_id = fm.id.clone();
-            fm.id = new_id.clone(); // Replace with user input
-            
-            // Simple string replacement for the ID inside the frontmatter block
-            // In a production tool, you'd serialize the frontmatter back to YAML properly
-            new_content = content.replace(&format!("id: {}", old_id), &format!("id: {}", new_id));
+fn available_templates(project: &Project) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let Ok(entries) = fs::read_dir(project.library_dir()) else {
+        return names;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() || path.extension().is_none_or(|ext| ext != "md") {
+            continue;
+        }
+        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+            names.push(stem.to_string());
         }
     }
+    names.sort();
+    names
+}
 
-    let findings_dir = Path::new("findings");
-    let file_name = format!("{}-{}.md", new_id, lib_id);
-    let target_path = findings_dir.join(&file_name);
+pub fn use_template(project: &Project, lib_id: &str) -> Result<()> {
+    let lib_dir = project.library_dir();
+    if !lib_dir.is_dir() {
+        fs::create_dir_all(&lib_dir).context("failed to create the library directory")?;
+    }
 
-    fs::write(&target_path, new_content).context("Failed to write new finding")?;
+    let template_path = lib_dir.join(format!("{lib_id}.md"));
+    if !template_path.is_file() {
+        let available = available_templates(project);
+        if available.is_empty() {
+            bail!(
+                "no templates in '{}' yet - save reusable findings there as <name>.md",
+                project.display_path(&lib_dir)
+            );
+        }
+        bail!(
+            "template '{lib_id}' not found; available: {}",
+            available.join(", ")
+        );
+    }
 
-    println!("[+] Created new finding from template: {}", target_path.display());
-    
+    let content = fs::read_to_string(&template_path)
+        .with_context(|| format!("failed to read {}", project.display_path(&template_path)))?;
+
+    let theme = ColorfulTheme::default();
+    let new_id: String = Input::with_theme(&theme)
+        .with_prompt("New finding ID (e.g. WEB-002)")
+        .validate_with(|input: &String| -> Result<(), String> {
+            validate_id(input.trim()).map_err(|err| err.to_string())
+        })
+        .interact_text()
+        .context("failed to read the new finding id")?;
+    let new_id = new_id.trim().to_string();
+
+    // Only the frontmatter `id:` line is touched, never the body.
+    let updated = set_frontmatter_field(&content, "id", &new_id).with_context(|| {
+        format!(
+            "failed to update the id in {}",
+            project.display_path(&template_path)
+        )
+    })?;
+
+    let title = Matter::<YAML>::new()
+        .parse::<Frontmatter>(&content)
+        .ok()
+        .and_then(|parsed| parsed.data)
+        .map(|frontmatter| frontmatter.title)
+        .unwrap_or_else(|| lib_id.to_string());
+
+    let findings_dir = project.findings_dir();
+    fs::create_dir_all(&findings_dir).context("failed to create the findings directory")?;
+
+    let target = findings_dir.join(format!("{}-{}.md", new_id, slugify(&title)));
+    if target.exists() {
+        bail!(
+            "{} already exists - refusing to overwrite it",
+            project.display_path(&target)
+        );
+    }
+
+    fs::write(&target, updated)
+        .with_context(|| format!("failed to write {}", project.display_path(&target)))?;
+
+    let assets_dir = project.assets_dir().join(&new_id);
+    fs::create_dir_all(&assets_dir).context("failed to create the assets directory")?;
+
+    println!("[+] Created  {}", project.display_path(&target));
+    println!("[+] Assets   {}", project.display_path(&assets_dir));
     Ok(())
 }
